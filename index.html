@@ -263,29 +263,65 @@ function openShare2(){
 }
 
 /* ---- image import (read by Claude) ---- */
-$('#bI').onclick=()=>{if(!people.length){openPeople();return}$('#img').click()};
+$('#bI').onclick=()=>{
+  if(!people.length){openPeople();return}
+  sheet(`<h3>一括登録</h3>
+  <button class="btn pri" id="i1">📝 テキストを貼り付けて登録（おすすめ）</button>
+  <button class="btn" id="i2">🖼 写真から直接読み取る（簡易）</button>
+  <p class="note"><b>おすすめの手順</b>：「写真」アプリで予定表の写真を開き、文字を長押し →「すべてを選択」→「コピー」。このアプリに戻って貼り付けると、iPhone標準の高精度な文字認識を使えます。月（例：11月）と、日付の並びがある表も読み取れます。</p>
+  <button class="btn" id="ix">閉じる</button>`);
+  $('#ix').onclick=closeSheet;
+  $('#i1').onclick=()=>openPaste();
+  $('#i2').onclick=()=>{closeSheet();$('#img').click()};
+};
+function openPaste(t,msg){
+  sheet(`<h3>テキストから登録</h3>${msg?`<p class="note" style="color:var(--dng)">${esc(msg)}</p>`:''}
+  <textarea id="pt" rows="9" placeholder="ここに貼り付け（例：11/25(火) 14:00 授業参観）" style="width:100%;padding:9px;border:1px solid var(--line);border-radius:10px;background:var(--bg);font-size:15px;margin-bottom:8px">${esc(t||'')}</textarea>
+  <button class="btn" id="pc">📋 クリップボードから貼り付け</button><button class="btn pri" id="pg">予定を読み取る</button><button class="btn" id="px2">閉じる</button>`);
+  $('#px2').onclick=closeSheet;
+  $('#pc').onclick=async()=>{try{$('#pt').value=await navigator.clipboard.readText()}catch(e){toast('入力欄を長押しして「ペースト」を押してください')}};
+  $('#pg').onclick=()=>{const c=parseText($('#pt').value);openReview(c)};
+}
 const loadScript=u=>new Promise((ok,ng)=>{const s=document.createElement('script');s.src=u;s.onload=ok;s.onerror=ng;document.head.appendChild(s)});
+function shrink(f){return new Promise((ok,ng)=>{const im=new Image(),u=URL.createObjectURL(f);im.onload=()=>{const k=Math.min(1,2000/Math.max(im.width,im.height)),c=document.createElement('canvas');c.width=im.width*k;c.height=im.height*k;c.getContext('2d').drawImage(im,0,0,c.width,c.height);URL.revokeObjectURL(u);c.toBlob(b=>b?ok(b):ng(),'image/jpeg',.9)};im.onerror=ng;im.src=u})}
 $('#img').onchange=async e=>{
   const f=e.target.files[0];e.target.value='';if(!f)return;
-  toast('画像を読み取り中…（初回は少し時間がかかります）');
+  toast('画像を読み取り中…（初回は1分ほどかかることがあります）');
   try{
+    const blob=await shrink(f);
     if(!window.Tesseract)await loadScript('https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js');
-    const r=await Tesseract.recognize(f,'jpn+eng');
-    openReview(parseText(r.data.text));
-  }catch(err){toast('読み取れませんでした。別の画像でお試しください')}
+    const lg={logger:m=>{if(m.status==='recognizing text')toast('読み取り中… '+Math.round(m.progress*100)+'%')}};
+    let r;
+    try{r=await Tesseract.recognize(blob,'jpn',{...lg,langPath:'https://cdn.jsdelivr.net/npm/@tesseract.js-data/jpn/4.0.0_best_int'})}
+    catch(e1){r=await Tesseract.recognize(blob,'jpn',lg)}
+    const tx=r.data.text.replace(/([^\x00-\x7F]) +(?=[^\x00-\x7F])/g,'$1');
+    const c=parseText(tx);
+    if(c.length)openReview(c);else openPaste(tx,'日付を自動で見つけられませんでした。文章を直して「予定を読み取る」を押してください。');
+  }catch(err){toast('読み取れませんでした。「テキストを貼り付けて登録」をお試しください')}
 };
 function parseText(txt){
-  txt=txt.replace(/([^\x00-\x7F]) +(?=[^\x00-\x7F])/g,'$1').replace(/：/g,':').replace(/[０-９]/g,c=>String.fromCharCode(c.charCodeAt(0)-65248));
-  const now=new Date(),out=[];let cur=null;
+  txt=txt.replace(/：/g,':').replace(/／/g,'/').replace(/[０-９]/g,c=>String.fromCharCode(c.charCodeAt(0)-65248));
+  const now=new Date(),out=[];let cur=null,cy=now.getFullYear(),cm=null,yh=false;
   const D=/(?:(\d{4})\s*[\/\-年.]\s*)?(\d{1,2})\s*[\/月.]\s*(\d{1,2})\s*日?/;
+  const DD1=/^\s*(\d{1,2})\s*日?\s*[(（][月火水木金土日](?:曜日?)?[)）]/,DD2=/^\s*(\d{1,2})日(?![間以前後])/;
+  const M=/(?:(\d{4})\s*年\s*)?(\d{1,2})\s*月/;
   const T=/(\d{1,2})\s*(?::|時)\s*(\d{2})?\s*分?/g;
+  const mk=(y,mo,d,known)=>{if(!known&&new Date(y,mo-1,d)<new Date(now.getFullYear(),now.getMonth(),now.getDate()-180))y++;return y+'-'+pad(mo)+'-'+pad(d)};
   for(let line of txt.split('\n')){
     line=line.trim();if(!line)continue;
-    let rest=line;const dm=rest.match(D);
-    if(dm){const mo=+dm[2],d=+dm[3];
-      if(mo>=1&&mo<=12&&d>=1&&d<=31){let y=+dm[1]||now.getFullYear();
-        if(!dm[1]&&new Date(y,mo-1,d)<new Date(now.getFullYear(),now.getMonth(),now.getDate()-180))y++;
-        cur=y+'-'+pad(mo)+'-'+pad(d);rest=rest.replace(dm[0],' ')}}
+    let rest=line,got=false;
+    const dm=rest.match(D);
+    if(dm&&+dm[2]>=1&&+dm[2]<=12&&+dm[3]>=1&&+dm[3]<=31){
+      if(dm[1]){cy=+dm[1];yh=true}
+      cm=+dm[2];cur=mk(cy,cm,+dm[3],yh);rest=rest.replace(dm[0],' ');got=true;
+    }else if(cm){
+      const m2=rest.match(DD1)||rest.match(DD2);
+      if(m2&&+m2[1]>=1&&+m2[1]<=31){cur=mk(cy,cm,+m2[1],yh);rest=rest.replace(m2[0],' ');got=true}
+    }
+    if(!got){
+      const mh=rest.match(M);
+      if(mh&&rest.length<=14&&+mh[2]>=1&&+mh[2]<=12&&!/\d\s*[:時]/.test(rest)){cm=+mh[2];if(mh[1]){cy=+mh[1];yh=true}cur=null;continue}
+    }
     rest=rest.replace(/[(（][月火水木金土日](?:曜日?)?[)）]/g,' ');
     const ts=[...rest.matchAll(T)].filter(m=>+m[1]<24&&+(m[2]||0)<60);
     const f=m=>pad(+m[1])+':'+pad(+(m[2]||0));
